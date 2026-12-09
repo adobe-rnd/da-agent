@@ -202,7 +202,29 @@ describe('saveSkillContent', () => {
     expect(cfg[':names']).toEqual(['flags', 'mcp-servers', 'private-acl', 'skills']);
   });
 
-  it('refuses to write over a single-sheet config', async () => {
+  it('converts a DA single-sheet config to multi-sheet, keeping its sheet and private sheets', async () => {
+    const saved: Array<Record<string, unknown>> = [];
+    const privateSheets = { 'private-acl': { data: [{ path: '/x' }] } };
+    const client = mockClient({
+      saved,
+      configBySite: {
+        mysite: {
+          total: 1, limit: 1, offset: 0, data: [{ key: 'ew.coworker', value: 'cma' }],
+          ':sheetname': 'flags', ':type': 'sheet', ':private': privateSheets,
+        },
+      },
+    });
+    const result = await saveSkillContent(client, 'org', 'mysite', 's', '# S');
+    expect(result.success).toBe(true);
+    const cfg = saved[0];
+    expect(cfg[':type']).toBe('multi-sheet');
+    expect(cfg[':names']).toEqual(['flags', 'skills']);
+    expect((cfg.flags as { data: unknown[] }).data).toEqual([{ key: 'ew.coworker', value: 'cma' }]);
+    expect(cfg[':private']).toEqual(privateSheets);
+    expect(cfg.data).toBeUndefined();
+  });
+
+  it('refuses a single-sheet body it cannot recognize (no :sheetname)', async () => {
     const saved: Array<Record<string, unknown>> = [];
     const client = mockClient({ saved, configBySite: { mysite: { ':type': 'sheet', data: [{ key: 'a' }], total: 1 } } });
     const result = await saveSkillContent(client, 'org', 'mysite', 's', '# S');

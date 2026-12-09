@@ -124,7 +124,7 @@ const CONFIG_NOT_READABLE =
   "Could not read this site's config (it may still be propagating). Nothing was saved, to avoid overwriting it. " +
   'Try again in a minute; if the site has no config yet, create it in DA first.';
 const CONFIG_SINGLE_SHEET =
-  'This site config is a single sheet; skills can only be saved to a multi-sheet config. Nothing was saved.';
+  'This site config could not be read as a sheet. Nothing was saved, to avoid overwriting it.';
 
 /**
  * True only for a real multi-sheet config holding at least one sheet. An empty
@@ -140,6 +140,25 @@ function isWritableConfig(cfg: Record<string, unknown> | null | undefined): bool
     const sheet = cfg[k] as { data?: unknown } | null;
     return !!sheet && typeof sheet === 'object' && Array.isArray(sheet.data);
   });
+}
+
+/**
+ * DA's config editor saves a one-sheet config as a single sheet (`:type`:
+ * 'sheet', `:sheetname`, data at the top level). Adding a sheet means turning
+ * it into the multi-sheet shape DA itself writes for 2+ sheets. Returns null
+ * when it isn't a recognizable single sheet.
+ */
+function singleToMultiSheet(cfg: Record<string, unknown>): Record<string, unknown> | null {
+  const name = cfg[':sheetname'];
+  if (typeof name !== 'string' || !name || name.startsWith(':') || !Array.isArray(cfg.data)) return null;
+  const sheet = Object.fromEntries(Object.entries(cfg).filter(([k]) => !k.startsWith(':')));
+  return {
+    [name]: sheet,
+    ':names': [name],
+    ':version': cfg[':version'] ?? 3,
+    ':type': 'multi-sheet',
+    ...(cfg[':private'] ? { ':private': cfg[':private'] } : {}),
+  };
 }
 
 /**
@@ -171,11 +190,13 @@ export async function saveSkillContent(
       if (err?.status === 404) return { success: false, error: CONFIG_NOT_READABLE };
       throw e;
     }
+    let base: Record<string, unknown> | null = read;
     if (read && typeof read === 'object' && read[':type'] === 'sheet') {
-      return { success: false, error: CONFIG_SINGLE_SHEET };
+      base = singleToMultiSheet(read);
+      if (!base) return { success: false, error: CONFIG_SINGLE_SHEET };
     }
-    if (!isWritableConfig(read)) return { success: false, error: CONFIG_NOT_READABLE };
-    const cfg: Record<string, unknown> = { ...read };
+    if (!isWritableConfig(base)) return { success: false, error: CONFIG_NOT_READABLE };
+    const cfg: Record<string, unknown> = { ...base };
 
     if (!cfg[SKILLS_SHEET]) {
       cfg[SKILLS_SHEET] = { total: 0, limit: 1000, offset: 0, data: [] };
