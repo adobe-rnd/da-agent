@@ -187,6 +187,175 @@ describe('expandLatestUserAttachmentsForModel', () => {
     expect(result[0].content).toBe('first');
   });
 
+  it('preserves a note for attachments from earlier user messages without their ids', () => {
+    const messages = [
+      {
+        role: 'user',
+        content: 'Upload these files',
+        attachmentsMeta: [
+          {
+            id: 'old-attachment-id',
+            fileName: 'y4-chat-upload-1030.jpg',
+            mediaType: 'image/jpeg',
+            sizeBytes: 6580,
+          },
+          { id: 'another-old-id', fileName: 'notes.pdf', mediaType: 'application/pdf' },
+        ],
+      },
+      { role: 'assistant', content: 'I uploaded them.' },
+      { role: 'user', content: 'What happened to the files?' },
+    ];
+
+    const result = expandLatestUserAttachmentsForModel(messages, []);
+
+    expect(result[0].content).toContain(
+      '[The user attached: y4-chat-upload-1030.jpg (image/jpeg, 6580 bytes); notes.pdf (application/pdf). The files are no longer available; earlier tool results show what was done with them.]',
+    );
+    expect(result[0].content).not.toContain('old-attachment-id');
+    expect(result[0].content).not.toContain('another-old-id');
+    expect(result[0]).not.toHaveProperty('attachmentsMeta');
+  });
+
+  it('keeps the full attachment block on the latest user message', () => {
+    const messages = [
+      {
+        role: 'user',
+        content: 'Upload the earlier file',
+        attachmentsMeta: [{ id: 'old-id', fileName: 'earlier.png', mediaType: 'image/png' }],
+      },
+      { role: 'assistant', content: 'I uploaded it.' },
+      { role: 'user', content: 'Also upload this image' },
+    ];
+
+    const result = expandLatestUserAttachmentsForModel(messages, [
+      { id: 'current-id', fileName: 'current.png', mediaType: 'image/png' },
+    ]);
+
+    expect(result[0].content).toContain('earlier.png');
+    expect(result[2].content).toContain(
+      'The user attached file(s). Binary contents are not available in chat context.',
+    );
+    expect(result[2].content).toContain('call content_upload using attachmentRef from this list.');
+    expect(result[2].content).toContain('- [current-id] current.png (image/png)');
+    expect(result[2].content).toContain('User message:\nAlso upload this image');
+  });
+
+  it('adds earlier attachment notes when the current request has no attachments', () => {
+    const messages = [
+      {
+        role: 'user',
+        content: 'Upload this document',
+        attachmentsMeta: [{ id: 'old-id', fileName: 'report.pdf', mediaType: 'application/pdf' }],
+      },
+      { role: 'assistant', content: 'I uploaded it.' },
+      { role: 'user', content: 'Did you upload it?' },
+    ];
+
+    const result = expandLatestUserAttachmentsForModel(messages, []);
+
+    expect(result[0].content).toBe(
+      '[The user attached: report.pdf (application/pdf). The file is no longer available; earlier tool results show what was done with it.]\n\nUpload this document',
+    );
+    expect(result[2].content).toBe('Did you upload it?');
+    expect(result[0]).not.toHaveProperty('attachmentsMeta');
+  });
+
+  it('keeps non-string earlier user content intact while adding the attachment note', () => {
+    const parts = [{ type: 'text', text: 'Upload this document' }];
+    const objectContent = { text: 'Upload this too' };
+    const meta = [{ id: 'old-id', fileName: 'report.pdf', mediaType: 'application/pdf' }];
+    const messages = [
+      { role: 'user', content: parts, attachmentsMeta: meta },
+      { role: 'user', content: objectContent, attachmentsMeta: meta },
+      { role: 'user', content: 'Did you upload them?' },
+    ];
+
+    const result = expandLatestUserAttachmentsForModel(messages, []);
+
+    expect(result[0].content).toEqual([
+      {
+        type: 'text',
+        text: '[The user attached: report.pdf (application/pdf). The file is no longer available; earlier tool results show what was done with it.]',
+      },
+      ...parts,
+    ]);
+    expect(result[1].content).toBe(objectContent);
+    expect(result[1]).not.toHaveProperty('attachmentsMeta');
+  });
+
+  it('preserves earlier attachmentsMeta when selectionContext is expanded first', () => {
+    const messages = [
+      {
+        role: 'user',
+        content: 'Replace the hero image with this file',
+        selectionContext: [{ proseIndex: 0, blockName: 'Hero', innerText: 'Welcome' }],
+        attachmentsMeta: [
+          { id: 'old-id', fileName: 'hero.png', mediaType: 'image/png', sizeBytes: 2048 },
+        ],
+      },
+      { role: 'assistant', content: 'Updated the hero image.' },
+      { role: 'user', content: 'Did you use the uploaded image?' },
+    ];
+
+    const withSelection = expandUserSelectionContextForModel(messages);
+    const result = expandLatestUserAttachmentsForModel(withSelection, []);
+
+    expect(result[0].content).toContain(
+      '[The user attached: hero.png (image/png, 2048 bytes). The file is no longer available; earlier tool results show what was done with it.]',
+    );
+    expect(result[0].content).toContain('Hero');
+    expect(result[0].content).toContain('Replace the hero image with this file');
+    expect(result[0]).not.toHaveProperty('selectionContext');
+    expect(result[0]).not.toHaveProperty('attachmentsMeta');
+  });
+
+  it('ignores malformed entries in earlier attachmentsMeta and skips note when none are valid', () => {
+    const messages = [
+      {
+        role: 'user',
+        content: 'First turn',
+        attachmentsMeta: [null, 'bad', { fileName: 'ok.png' }],
+      },
+      {
+        role: 'user',
+        content: 'Second turn',
+        attachmentsMeta: [null],
+      },
+      { role: 'user', content: 'Latest turn' },
+    ];
+
+    const result = expandLatestUserAttachmentsForModel(messages, []);
+
+    expect(result[0].content).toBe(
+      '[The user attached: ok.png. The file is no longer available; earlier tool results show what was done with it.]\n\nFirst turn',
+    );
+    expect(result[1].content).toBe('Second turn');
+    expect(result[0]).not.toHaveProperty('attachmentsMeta');
+    expect(result[1]).not.toHaveProperty('attachmentsMeta');
+  });
+
+  it('formats empty or missing earlier attachment fileName as unnamed file with valid details only', () => {
+    const messages = [
+      {
+        role: 'user',
+        content: 'Upload these',
+        attachmentsMeta: [
+          { fileName: '', mediaType: 'image/png', sizeBytes: 5 },
+          { mediaType: 'application/pdf', sizeBytes: -10 },
+          { fileName: '   ', mediaType: 123, sizeBytes: Number.NaN },
+        ],
+      },
+      { role: 'user', content: 'Status?' },
+    ];
+
+    const result = expandLatestUserAttachmentsForModel(messages, []);
+
+    expect(result[0].content).toBe(
+      '[The user attached: unnamed file (image/png, 5 bytes); unnamed file (application/pdf); unnamed file. The files are no longer available; earlier tool results show what was done with them.]\n\nUpload these',
+    );
+    expect(result[0]).not.toHaveProperty('attachmentsMeta');
+  });
+
   it('strips attachmentsMeta from all user messages', () => {
     const messages = [{ role: 'user', content: 'hi', attachmentsMeta: [{ id: 'a1' }] }];
     const result = expandLatestUserAttachmentsForModel(messages, []);
