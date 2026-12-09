@@ -141,6 +141,7 @@ describe('saveSkillContent', () => {
     const client = mockClient({
       configBySite: {
         mysite: {
+          ':type': 'multi-sheet',
           skills: {
             data: [{ key: 'a', content: 'x' }],
             total: 1,
@@ -159,7 +160,7 @@ describe('saveSkillContent', () => {
   it('returns error when save fails', async () => {
     const client = mockClient({
       configBySite: {
-        mysite: { skills: { data: [], total: 0, limit: 1000, offset: 0 } },
+        mysite: { ':type': 'multi-sheet', skills: { data: [], total: 0, limit: 1000, offset: 0 } },
       },
       saveError: new Error('Permission denied'),
     });
@@ -232,5 +233,20 @@ describe('saveSkillContent', () => {
     });
     await saveSkillContent(client, 'org', 'mysite', 's', '# S');
     expect(saved[0][':names']).toEqual(['flags', 'skills']);
+  });
+
+  // Review (#84): an empty or unrecognizable 200 must never be written over.
+  it.each([
+    ['an empty {} body', {}],
+    ['a body without :type', { skills: { data: [] }, flags: { data: [] } }],
+    ['a multi-sheet body with no sheets', { ':type': 'multi-sheet', ':names': [] }],
+    ['a sheet without a data array', { ':type': 'multi-sheet', flags: { rows: [] } }],
+  ])('refuses %s and never calls saveSiteConfig', async (_label, body) => {
+    const saved: Array<Record<string, unknown>> = [];
+    const client = mockClient({ saved, configBySite: { mysite: body as Record<string, unknown> } });
+    const result = await saveSkillContent(client, 'org', 'mysite', 's', '# S');
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Nothing was saved');
+    expect(saved).toHaveLength(0);
   });
 });

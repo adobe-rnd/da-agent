@@ -23,7 +23,9 @@ import type { DAAdminClient } from '../../src/da-admin/client.js';
 function makeStatefulDAClient(): DAAdminClient {
   // In-memory site config, shared across getSiteConfig/saveSiteConfig calls -
   // the thing the stateless mocks elsewhere in this repo deliberately don't do.
-  let siteConfig: Record<string, unknown> = {};
+  // A real multi-sheet config: saveSkillContent refuses to write over an empty
+  // or unrecognizable read (it would replace the whole config).
+  let siteConfig: Record<string, unknown> = { ':type': 'multi-sheet', ':names': ['flags'], flags: { data: [] } };
 
   return {
     getSiteConfig: async () => siteConfig,

@@ -127,6 +127,22 @@ const CONFIG_SINGLE_SHEET =
   'This site config is a single sheet; skills can only be saved to a multi-sheet config. Nothing was saved.';
 
 /**
+ * True only for a real multi-sheet config holding at least one sheet. An empty
+ * body (`request()` returns `{}` for an empty 200), a body without `:type`,
+ * or one with no sheets can't be told apart from a bad read, and writing on
+ * top of it would replace the whole config.
+ */
+function isWritableConfig(cfg: Record<string, unknown> | null | undefined): boolean {
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return false;
+  if (cfg[':type'] !== 'multi-sheet') return false;
+  return Object.keys(cfg).some((k) => {
+    if (k.startsWith(':')) return false;
+    const sheet = cfg[k] as { data?: unknown } | null;
+    return !!sheet && typeof sheet === 'object' && Array.isArray(sheet.data);
+  });
+}
+
+/**
  * Create or update a skill row in the `skills` config sheet.
  */
 export async function saveSkillContent(
@@ -155,12 +171,10 @@ export async function saveSkillContent(
       if (err?.status === 404) return { success: false, error: CONFIG_NOT_READABLE };
       throw e;
     }
-    if (!read || typeof read !== 'object' || Array.isArray(read)) {
-      return { success: false, error: CONFIG_NOT_READABLE };
-    }
-    if (read[':type'] !== undefined && read[':type'] !== 'multi-sheet') {
+    if (read && typeof read === 'object' && read[':type'] === 'sheet') {
       return { success: false, error: CONFIG_SINGLE_SHEET };
     }
+    if (!isWritableConfig(read)) return { success: false, error: CONFIG_NOT_READABLE };
     const cfg: Record<string, unknown> = { ...read };
 
     if (!cfg[SKILLS_SHEET]) {
