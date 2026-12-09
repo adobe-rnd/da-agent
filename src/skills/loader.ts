@@ -120,6 +120,47 @@ export async function loadSkillContent(
   }
 }
 
+const CONFIG_NOT_READABLE =
+  "Could not read this site's config (it may still be propagating). Nothing was saved, to avoid overwriting it. " +
+  'Try again in a minute; if the site has no config yet, create it in DA first.';
+const CONFIG_SINGLE_SHEET =
+  'This site config could not be read as a sheet. Nothing was saved, to avoid overwriting it.';
+
+/**
+ * True only for a real multi-sheet config holding at least one sheet. An empty
+ * body (`request()` returns `{}` for an empty 200), a body without `:type`,
+ * or one with no sheets can't be told apart from a bad read, and writing on
+ * top of it would replace the whole config.
+ */
+function isWritableConfig(cfg: Record<string, unknown> | null | undefined): boolean {
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return false;
+  if (cfg[':type'] !== 'multi-sheet') return false;
+  return Object.keys(cfg).some((k) => {
+    if (k.startsWith(':')) return false;
+    const sheet = cfg[k] as { data?: unknown } | null;
+    return !!sheet && typeof sheet === 'object' && Array.isArray(sheet.data);
+  });
+}
+
+/**
+ * DA's config editor saves a one-sheet config as a single sheet (`:type`:
+ * 'sheet', `:sheetname`, data at the top level). Adding a sheet means turning
+ * it into the multi-sheet shape DA itself writes for 2+ sheets. Returns null
+ * when it isn't a recognizable single sheet.
+ */
+function singleToMultiSheet(cfg: Record<string, unknown>): Record<string, unknown> | null {
+  const name = cfg[':sheetname'];
+  if (typeof name !== 'string' || !name || name.startsWith(':') || !Array.isArray(cfg.data)) return null;
+  const sheet = Object.fromEntries(Object.entries(cfg).filter(([k]) => !k.startsWith(':')));
+  return {
+    [name]: sheet,
+    ':names': [name],
+    ':version': cfg[':version'] ?? 3,
+    ':type': 'multi-sheet',
+    ...(cfg[':private'] ? { ':private': cfg[':private'] } : {}),
+  };
+}
+
 /**
  * Create or update a skill row in the `skills` config sheet.
  */
@@ -137,20 +178,32 @@ export async function saveSkillContent(
   }
 
   try {
-    let cfg: Record<string, unknown>;
+    // DA's POST /config replaces the whole site config and keeps no history.
+    // Never build a write on a 404 (it can be a config that exists but hasn't
+    // propagated yet) or on anything but an existing multi-sheet config:
+    // doing so wiped every other sheet of the site config.
+    let read: Record<string, unknown>;
     try {
-      cfg = await client.getSiteConfig(org, site);
+      read = await client.getSiteConfig(org, site, { fresh: true });
     } catch (e: unknown) {
       const err = e as { status?: number };
-      if (err?.status === 404) {
-        cfg = {};
-      } else {
-        throw e;
-      }
+      if (err?.status === 404) return { success: false, error: CONFIG_NOT_READABLE };
+      throw e;
     }
+    let base: Record<string, unknown> | null = read;
+    if (read && typeof read === 'object' && read[':type'] === 'sheet') {
+      base = singleToMultiSheet(read);
+      if (!base) return { success: false, error: CONFIG_SINGLE_SHEET };
+    }
+    if (!isWritableConfig(base)) return { success: false, error: CONFIG_NOT_READABLE };
+    const cfg: Record<string, unknown> = { ...base };
 
     if (!cfg[SKILLS_SHEET]) {
       cfg[SKILLS_SHEET] = { total: 0, limit: 1000, offset: 0, data: [] };
+    }
+    // List the sheet, or DA treats it as hidden (older writes never added it).
+    if (Array.isArray(cfg[':names']) && !(cfg[':names'] as unknown[]).includes(SKILLS_SHEET)) {
+      cfg[':names'] = [...(cfg[':names'] as unknown[]), SKILLS_SHEET];
     }
     const sheet = cfg[SKILLS_SHEET] as {
       total?: number;
