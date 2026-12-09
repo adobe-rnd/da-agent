@@ -1,3 +1,13 @@
+## [1.30.8](https://github.com/adobe-rnd/da-agent/compare/v1.30.7...v1.30.8) (2026-12-09)
+
+
+### Bug Fixes
+
+* **skills:** convert DA single-sheet configs instead of refusing them ([137fc2a](https://github.com/adobe-rnd/da-agent/commit/137fc2adea71ffbec4f519b761746d0e79e583c7)), closes [Adobe-AEM-Sites/aem-sites-claudebridge#533](https://github.com/Adobe-AEM-Sites/aem-sites-claudebridge/issues/533)
+* **skills:** never overwrite a site config from a 404 or single-sheet read ([b01ba16](https://github.com/adobe-rnd/da-agent/commit/b01ba161ceefb6b3e39037881a10cb5e01b997cd))
+* **skills:** read the config fresh before saving a skill; always list the sheet ([3b93ff6](https://github.com/adobe-rnd/da-agent/commit/3b93ff6e010549501b534b24ddf15b494ca0ad30))
+* **skills:** refuse to save over an empty or unrecognizable config read ([f23ad9f](https://github.com/adobe-rnd/da-agent/commit/f23ad9f11ce8e98aa2062920c73b8421d97f9f25)), closes [Adobe-AEM-Sites/aem-sites-claudebridge#533](https://github.com/Adobe-AEM-Sites/aem-sites-claudebridge/issues/533)
+
 ## [1.30.7](https://github.com/adobe-rnd/da-agent/compare/v1.30.6...v1.30.7) (2026-11-26)
 
 
