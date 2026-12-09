@@ -6,9 +6,13 @@ function mockClient(opts: {
   configBySite?: Record<string, Record<string, unknown>>;
   saveError?: Error;
   saved?: Array<Record<string, unknown>>;
+  readError?: Error;
+  reads?: Array<{ fresh?: boolean }>;
 }): DAAdminClient {
   return {
-    getSiteConfig: async (_org: string, site: string) => {
+    getSiteConfig: async (_org: string, site: string, readOpts: { fresh?: boolean } = {}) => {
+      opts.reads?.push(readOpts);
+      if (opts.readError) throw opts.readError;
       const cfg = opts.configBySite?.[site];
       if (!cfg) throw Object.assign(new Error('not found'), { status: 404 });
       return cfg;
@@ -203,5 +207,30 @@ describe('saveSkillContent', () => {
     const result = await saveSkillContent(client, 'org', 'mysite', 's', '# S');
     expect(result.success).toBe(false);
     expect(saved).toHaveLength(0);
+  });
+
+  it('reads the config fresh (not the request cache) before writing', async () => {
+    const reads: Array<{ fresh?: boolean }> = [];
+    const client = mockClient({ reads, configBySite: { mysite: { ':type': 'multi-sheet', ':names': ['flags'], flags: { data: [] } } } });
+    await saveSkillContent(client, 'org', 'mysite', 's', '# S');
+    expect(reads).toEqual([{ fresh: true }]);
+  });
+
+  it('a non-404 read error writes nothing', async () => {
+    const saved: Array<Record<string, unknown>> = [];
+    const client = mockClient({ saved, readError: Object.assign(new Error('boom'), { status: 500 }) });
+    const result = await saveSkillContent(client, 'org', 'mysite', 's', '# S');
+    expect(result.success).toBe(false);
+    expect(saved).toHaveLength(0);
+  });
+
+  it('lists an existing but unlisted skills sheet (written by older code)', async () => {
+    const saved: Array<Record<string, unknown>> = [];
+    const client = mockClient({
+      saved,
+      configBySite: { mysite: { ':type': 'multi-sheet', ':names': ['flags'], flags: { data: [] }, skills: { data: [] } } },
+    });
+    await saveSkillContent(client, 'org', 'mysite', 's', '# S');
+    expect(saved[0][':names']).toEqual(['flags', 'skills']);
   });
 });

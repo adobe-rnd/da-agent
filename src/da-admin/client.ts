@@ -319,9 +319,16 @@ export class DAAdminClient {
   /**
    * Read site multi-sheet config (KV) — same JSON as DA `/config/{org}/{site}/`.
    * Results are memoized for the lifetime of this client instance (one /chat request).
+   * Pass `fresh: true` before a read-modify-write: POST /config replaces the whole
+   * config, so a memoized snapshot would overwrite changes made since it was read.
    */
-  async getSiteConfig(org: string, site: string): Promise<Record<string, unknown>> {
+  async getSiteConfig(
+    org: string,
+    site: string,
+    { fresh = false }: { fresh?: boolean } = {},
+  ): Promise<Record<string, unknown>> {
     const key = `${org}/${site}`;
+    if (fresh) this.siteConfigCache.delete(key);
     if (!this.siteConfigCache.has(key)) {
       const promise = this.request<Record<string, unknown>>(`/config/${org}/${site}/`);
       promise.catch(() => this.siteConfigCache.delete(key));
