@@ -14,6 +14,20 @@ describe('buildSystemPrompt', () => {
     expect(prompt).toContain('NEVER output raw HTML');
   });
 
+  it('explains that earlier history can be shortened across edit, browse, and no-pageContext prompts', () => {
+    const prompts = [
+      buildSystemPrompt({ org: 'adobe', site: 'my-docs', path: '/index.html', view: 'edit' }),
+      buildSystemPrompt({ org: 'adobe', site: 'my-docs', path: '/index.html', view: 'browse' }),
+      buildSystemPrompt(),
+    ];
+    for (const prompt of prompts) {
+      expect(prompt).toContain('History from earlier turns can be shortened');
+      expect(prompt).toContain(
+        'A missing or shortened record does not mean that you did not do the action.',
+      );
+    }
+  });
+
   it('includes error communication guidance (no internal details)', () => {
     const prompt = buildSystemPrompt();
     expect(prompt).toContain('Never expose internal');

@@ -300,17 +300,17 @@ function formatSelectionContextForModel(items: any[]): string {
 
 export function expandUserSelectionContextForModel(messages: any[]): any[] {
   return messages.map((msg) => {
-    if (msg.role !== 'user') return msg;
+    if (!msg || typeof msg !== 'object' || msg.role !== 'user') return msg;
     const items = msg.selectionContext;
+    const rest = { ...msg };
+    delete rest.selectionContext;
     if (!Array.isArray(items) || items.length === 0) {
-      const rest = { ...msg };
-      delete rest.selectionContext;
       return rest;
     }
     const userText = typeof msg.content === 'string' ? msg.content : String(msg.content ?? '');
     const prefix = formatSelectionContextForModel(items);
-    const content = `${prefix}\n\n---\n\nUser message:\n${userText}`;
-    return { role: 'user', content };
+    rest.content = `${prefix}\n\n---\n\nUser message:\n${userText}`;
+    return rest;
   });
 }
 
@@ -387,6 +387,34 @@ function formatAttachmentsForModel(
   return lines.join('\n');
 }
 
+function formatEarlierAttachmentNote(items: unknown[]): string | null {
+  const validItems = items.filter(
+    (item): item is Record<string, unknown> =>
+      Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+  );
+  if (validItems.length === 0) return null;
+  const files = validItems.map((item) => {
+    const fileName =
+      typeof item.fileName === 'string' && item.fileName.trim()
+        ? item.fileName.trim()
+        : 'unnamed file';
+    const details: string[] = [];
+    if (typeof item.mediaType === 'string' && item.mediaType.trim()) {
+      details.push(item.mediaType.trim());
+    }
+    if (
+      typeof item.sizeBytes === 'number' &&
+      Number.isFinite(item.sizeBytes) &&
+      item.sizeBytes >= 0
+    ) {
+      details.push(`${item.sizeBytes} bytes`);
+    }
+    return `${fileName}${details.length > 0 ? ` (${details.join(', ')})` : ''}`;
+  });
+  const plural = files.length > 1;
+  return `[The user attached: ${files.join('; ')}. The file${plural ? 's are' : ' is'} no longer available; earlier tool results show what was done with ${plural ? 'them' : 'it'}.]`;
+}
+
 export function expandLatestUserAttachmentsForModel(
   messages: any[],
   attachmentMeta: Array<{
@@ -398,14 +426,6 @@ export function expandLatestUserAttachmentsForModel(
     contentUrl?: string;
   }>,
 ): any[] {
-  if (!Array.isArray(attachmentMeta) || attachmentMeta.length === 0) {
-    return messages.map((msg) => {
-      if (msg.role !== 'user' || !msg || typeof msg !== 'object') return msg;
-      const next = { ...msg };
-      delete next.attachmentsMeta;
-      return next;
-    });
-  }
   let lastUserIndex = -1;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     if (messages[i]?.role === 'user') {
@@ -413,11 +433,26 @@ export function expandLatestUserAttachmentsForModel(
       break;
     }
   }
+  const hasCurrentAttachments = Array.isArray(attachmentMeta) && attachmentMeta.length > 0;
   return messages.map((msg, idx) => {
-    if (msg.role !== 'user' || !msg || typeof msg !== 'object') return msg;
+    if (!msg || typeof msg !== 'object' || msg.role !== 'user') return msg;
     const next = { ...msg };
+    const earlierAttachments = Array.isArray(next.attachmentsMeta) ? next.attachmentsMeta : [];
     delete next.attachmentsMeta;
-    if (idx !== lastUserIndex) return next;
+    if (idx !== lastUserIndex) {
+      if (earlierAttachments.length > 0) {
+        const note = formatEarlierAttachmentNote(earlierAttachments);
+        if (note) {
+          if (typeof next.content === 'string') {
+            next.content = `${note}\n\n${next.content}`;
+          } else if (Array.isArray(next.content)) {
+            next.content = [{ type: 'text', text: note }, ...next.content];
+          }
+        }
+      }
+      return next;
+    }
+    if (!hasCurrentAttachments) return next;
     const userText = typeof next.content === 'string' ? next.content : String(next.content ?? '');
     const prefix = formatAttachmentsForModel(attachmentMeta);
     next.content = `${prefix}\n\n---\n\nUser message:\n${userText}`;
