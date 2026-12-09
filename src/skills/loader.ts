@@ -123,6 +123,10 @@ export async function loadSkillContent(
 /**
  * Create or update a skill row in the `skills` config sheet.
  */
+const CONFIG_NOT_READABLE =
+  "Could not read this site's config (it may still be propagating). Nothing was saved, to avoid overwriting it. " +
+  'Try again in a minute; if the site has no config yet, create it in DA first.';
+
 export async function saveSkillContent(
   client: DAAdminClient,
   org: string,
@@ -137,20 +141,35 @@ export async function saveSkillContent(
   }
 
   try {
-    let cfg: Record<string, unknown>;
+    // DA's POST /config replaces the whole site config and keeps no history.
+    // Never build a write on a 404 (it can be a config that exists but hasn't
+    // propagated yet) or on anything but an existing multi-sheet config:
+    // doing so wiped every other sheet of the site config.
+    let read: Record<string, unknown>;
     try {
-      cfg = await client.getSiteConfig(org, site);
+      read = await client.getSiteConfig(org, site);
     } catch (e: unknown) {
       const err = e as { status?: number };
-      if (err?.status === 404) {
-        cfg = {};
-      } else {
-        throw e;
-      }
+      if (err?.status === 404) return { success: false, error: CONFIG_NOT_READABLE };
+      throw e;
     }
+    if (!read || typeof read !== 'object' || Array.isArray(read)) {
+      return { success: false, error: CONFIG_NOT_READABLE };
+    }
+    if (read[':type'] !== undefined && read[':type'] !== 'multi-sheet') {
+      return {
+        success: false,
+        error: 'This site config is a single sheet; skills can only be saved to a multi-sheet config. Nothing was saved.',
+      };
+    }
+    const cfg: Record<string, unknown> = { ...read };
 
     if (!cfg[SKILLS_SHEET]) {
       cfg[SKILLS_SHEET] = { total: 0, limit: 1000, offset: 0, data: [] };
+      // List the new sheet, or DA treats it as hidden.
+      if (Array.isArray(cfg[':names']) && !(cfg[':names'] as unknown[]).includes(SKILLS_SHEET)) {
+        cfg[':names'] = [...(cfg[':names'] as unknown[]), SKILLS_SHEET];
+      }
     }
     const sheet = cfg[SKILLS_SHEET] as {
       total?: number;

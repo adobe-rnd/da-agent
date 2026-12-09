@@ -5,6 +5,7 @@ import type { DAAdminClient } from '../../src/da-admin/client.js';
 function mockClient(opts: {
   configBySite?: Record<string, Record<string, unknown>>;
   saveError?: Error;
+  saved?: Array<Record<string, unknown>>;
 }): DAAdminClient {
   return {
     getSiteConfig: async (_org: string, site: string) => {
@@ -12,7 +13,8 @@ function mockClient(opts: {
       if (!cfg) throw Object.assign(new Error('not found'), { status: 404 });
       return cfg;
     },
-    saveSiteConfig: async () => {
+    saveSiteConfig: async (_org: string, _site: string, cfg: Record<string, unknown>) => {
+      opts.saved?.push(cfg);
       if (opts.saveError) throw opts.saveError;
       return { ok: true };
     },
@@ -161,5 +163,45 @@ describe('saveSkillContent', () => {
     const result = await saveSkillContent(client, 'org', 'mysite', 'fail-skill', '# Fail');
     expect(result.success).toBe(false);
     expect(result.error).toContain('Permission denied');
+  });
+
+  // Regression: saving a skill on a new site wiped the site config.
+  it('a 404 read refuses and never writes (no config built from scratch)', async () => {
+    const saved: Array<Record<string, unknown>> = [];
+    const result = await saveSkillContent(mockClient({ configBySite: {}, saved }), 'org', 'newsite', 's', '# S');
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Nothing was saved');
+    expect(saved).toHaveLength(0);
+  });
+
+  it('keeps every other sheet and lists the new skills sheet in :names', async () => {
+    const saved: Array<Record<string, unknown>> = [];
+    const client = mockClient({
+      saved,
+      configBySite: {
+        mysite: {
+          ':names': ['flags', 'mcp-servers', 'private-acl'],
+          ':type': 'multi-sheet',
+          flags: { data: [{ key: 'ew.coworker', value: 'true' }] },
+          'mcp-servers': { data: [{ key: 'm1', url: 'https://m1.example.com/' }] },
+          'private-acl': { data: [{ path: '/x' }] },
+        },
+      },
+    });
+    const result = await saveSkillContent(client, 'org', 'mysite', 'brand', '# B');
+    expect(result.success).toBe(true);
+    const cfg = saved[0];
+    expect(cfg.flags).toEqual({ data: [{ key: 'ew.coworker', value: 'true' }] });
+    expect(cfg['mcp-servers']).toBeDefined();
+    expect(cfg['private-acl']).toBeDefined();
+    expect(cfg[':names']).toEqual(['flags', 'mcp-servers', 'private-acl', 'skills']);
+  });
+
+  it('refuses to write over a single-sheet config', async () => {
+    const saved: Array<Record<string, unknown>> = [];
+    const client = mockClient({ saved, configBySite: { mysite: { ':type': 'sheet', data: [{ key: 'a' }], total: 1 } } });
+    const result = await saveSkillContent(client, 'org', 'mysite', 's', '# S');
+    expect(result.success).toBe(false);
+    expect(saved).toHaveLength(0);
   });
 });
